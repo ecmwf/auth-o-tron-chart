@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "*"
+  # A manual run must be started on a release tag: the release job runs in
+  # the eccr-publish environment, which refuses branches, whatever `tag`
+  # says.
   workflow_dispatch:
     inputs:
       tag:
@@ -11,36 +14,53 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   package-push-release:
     runs-on: ubuntu-latest
+    # Pushing uses the ECCR robot of the eccr-publish environment, which only
+    # release tags can use.
+    environment: eccr-publish
+    permissions:
+      contents: write # creates the GitHub release
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       # this looked simpler than installing helm manually to me
       # so let's go with it
       - name: Install Helm Toolchain
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: '4.0.0'
 
       - name: Determine Versions
         id: versions
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           CHART_VERSION=$(awk -F": " '/^version:/{print $2}' Chart.yaml | tr -d '[:space:]')
           CHART_NAME=$(awk -F": " '/^name:/{print $2}' Chart.yaml | tr -d '[:space:]')
-          echo "CHART_VERSION=$CHART_VERSION" >> $GITHUB_ENV
-          echo "CHART_NAME=$CHART_NAME" >> $GITHUB_ENV
+          echo "CHART_VERSION=$CHART_VERSION" >> "$GITHUB_ENV"
+          echo "CHART_NAME=$CHART_NAME" >> "$GITHUB_ENV"
 
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            EFFECTIVE_VERSION="${{ github.event.inputs.tag }}"
+          if [ -n "$INPUT_TAG" ]; then
+            EFFECTIVE_VERSION="$INPUT_TAG"
           else
             EFFECTIVE_VERSION="${GITHUB_REF##*/}"
           fi
-          echo "EFFECTIVE_VERSION=$EFFECTIVE_VERSION" >> $GITHUB_ENV
+          # A shape check, not full SemVer (helm package validates that): it
+          # matches the whole value with [[ =~ ]], so no second line can slip
+          # through into GITHUB_ENV.
+          semver='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if ! [[ "$EFFECTIVE_VERSION" =~ $semver ]]; then
+            echo "::error::Version '$EFFECTIVE_VERSION' is not of the form 0.3.5 or 1.0.0-rc.1"
+            exit 1
+          fi
+          echo "EFFECTIVE_VERSION=$EFFECTIVE_VERSION" >> "$GITHUB_ENV"
 
       - name: Update Chart Dependencies
         run: helm dependency update .
@@ -51,21 +71,22 @@ jobs:
           helm package . --version "$EFFECTIVE_VERSION"
 
       - name: Login to Harbor Registry (OCI)
+        env:
+          ECCR_ROBOT_NAME: ${{ vars.ECCR_ROBOT_NAME }}
+          ECCR_ROBOT_TOKEN: ${{ secrets.ECCR_ROBOT_TOKEN }}
         run: |
-          echo '${{ secrets.ECMWF_DOCKER_REGISTRY_ACCESS_TOKEN }}' | \
-          helm registry login eccr.ecmwf.int \
-          --username '${{ secrets.ECMWF_DOCKER_REGISTRY_USERNAME }}' \
-          --password-stdin
+          printf '%s' "$ECCR_ROBOT_TOKEN" | \
+            helm registry login eccr.ecmwf.int --username "$ECCR_ROBOT_NAME" --password-stdin
 
       - name: Push Packaged Chart
         run: |
-          PACKAGE_FILE="${{ env.CHART_NAME }}-${{ env.EFFECTIVE_VERSION }}.tgz"
+          PACKAGE_FILE="${CHART_NAME}-${EFFECTIVE_VERSION}.tgz"
           # Pushes the chart to the 'auth-o-tron' project in Harbor via OCI
           helm push "$PACKAGE_FILE" oci://eccr.ecmwf.int/auth-o-tron
 
       - name: Create GitHub Release
         if: ${{ env.EFFECTIVE_VERSION == env.CHART_VERSION }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ env.EFFECTIVE_VERSION }}
           name: "${{ env.CHART_NAME }} v${{ env.EFFECTIVE_VERSION }}"
