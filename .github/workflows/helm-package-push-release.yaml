@@ -33,18 +33,28 @@ jobs:
 
       - name: Determine Versions
         id: versions
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           CHART_VERSION=$(awk -F": " '/^version:/{print $2}' Chart.yaml | tr -d '[:space:]')
           CHART_NAME=$(awk -F": " '/^name:/{print $2}' Chart.yaml | tr -d '[:space:]')
-          echo "CHART_VERSION=$CHART_VERSION" >> $GITHUB_ENV
-          echo "CHART_NAME=$CHART_NAME" >> $GITHUB_ENV
+          echo "CHART_VERSION=$CHART_VERSION" >> "$GITHUB_ENV"
+          echo "CHART_NAME=$CHART_NAME" >> "$GITHUB_ENV"
 
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            EFFECTIVE_VERSION="${{ github.event.inputs.tag }}"
+          if [ -n "$INPUT_TAG" ]; then
+            EFFECTIVE_VERSION="$INPUT_TAG"
           else
             EFFECTIVE_VERSION="${GITHUB_REF##*/}"
           fi
-          echo "EFFECTIVE_VERSION=$EFFECTIVE_VERSION" >> $GITHUB_ENV
+          # A shape check, not full SemVer (helm package validates that): it
+          # matches the whole value with [[ =~ ]], so no second line can slip
+          # through into GITHUB_ENV.
+          semver='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if ! [[ "$EFFECTIVE_VERSION" =~ $semver ]]; then
+            echo "::error::Version '$EFFECTIVE_VERSION' is not of the form 0.3.5 or 1.0.0-rc.1"
+            exit 1
+          fi
+          echo "EFFECTIVE_VERSION=$EFFECTIVE_VERSION" >> "$GITHUB_ENV"
 
       - name: Update Chart Dependencies
         run: helm dependency update .
@@ -63,7 +73,7 @@ jobs:
 
       - name: Push Packaged Chart
         run: |
-          PACKAGE_FILE="${{ env.CHART_NAME }}-${{ env.EFFECTIVE_VERSION }}.tgz"
+          PACKAGE_FILE="${CHART_NAME}-${EFFECTIVE_VERSION}.tgz"
           # Pushes the chart to the 'auth-o-tron' project in Harbor via OCI
           helm push "$PACKAGE_FILE" oci://eccr.ecmwf.int/auth-o-tron
 
