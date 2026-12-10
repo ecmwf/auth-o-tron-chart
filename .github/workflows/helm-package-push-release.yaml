@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "*"
+  # A manual run must be started on a release tag: the release job runs in
+  # the eccr-publish environment, which refuses branches, whatever `tag`
+  # says.
   workflow_dispatch:
     inputs:
       tag:
@@ -16,6 +19,9 @@ permissions:
 jobs:
   package-push-release:
     runs-on: ubuntu-latest
+    # Pushing uses the ECCR robot of the eccr-publish environment, which only
+    # release tags can use.
+    environment: eccr-publish
     permissions:
       contents: write # creates the GitHub release
     steps:
@@ -65,11 +71,12 @@ jobs:
           helm package . --version "$EFFECTIVE_VERSION"
 
       - name: Login to Harbor Registry (OCI)
+        env:
+          ECCR_ROBOT_NAME: ${{ vars.ECCR_ROBOT_NAME }}
+          ECCR_ROBOT_TOKEN: ${{ secrets.ECCR_ROBOT_TOKEN }}
         run: |
-          echo '${{ secrets.ECMWF_DOCKER_REGISTRY_ACCESS_TOKEN }}' | \
-          helm registry login eccr.ecmwf.int \
-          --username '${{ secrets.ECMWF_DOCKER_REGISTRY_USERNAME }}' \
-          --password-stdin
+          printf '%s' "$ECCR_ROBOT_TOKEN" | \
+            helm registry login eccr.ecmwf.int --username "$ECCR_ROBOT_NAME" --password-stdin
 
       - name: Push Packaged Chart
         run: |
