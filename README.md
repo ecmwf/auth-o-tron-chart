@@ -91,6 +91,7 @@ See the [Auth-O-Tron documentation](https://github.com/ecmwf/auth-o-tron/tree/ma
 | `replicaCount` | Number of replicas | `1` |
 | `podAnnotations` | Pod annotations | `{}` |
 | `extraEnv` | Extra environment variables (for secrets via `secretKeyRef`) | `[]` |
+| `resources` | Container resource requests and limits | `{}` |
 | `mongodb.enabled` | Deploy MongoDB subchart | `false` |
 | `pullSecret.enabled` | Create image pull secret | `false` |
 

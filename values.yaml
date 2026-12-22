@@ -53,6 +53,13 @@ podAnnotations: {}
 #           key: token
 extraEnv: []
 
+# -- Resource requests and limits of the auth-o-tron container. None by default.
+# Example:
+#   resources:
+#     requests: {cpu: 50m, memory: 64Mi}
+#     limits: {memory: 256Mi}
+resources: {}
+
 # -- Kubernetes Service configuration
 service:
   type: ClusterIP
